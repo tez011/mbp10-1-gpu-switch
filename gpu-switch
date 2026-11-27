@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# Derived from gpu-switch by Bruno Bierbaumer, Andreas Heider
+
+readonly sysfs_efi_vars='/sys/firmware/efi/efivars'
+readonly efi_gpu='gpu-power-prefs-fa4ce28d-b62f-4c99-9cc3-6815686e30f9'
+
+usage(){
+  cat <<EOF
+Usage:
+  $(basename $0) --integrated   # Switch to the integrated GPU
+  $(basename $0) --dedicated    # Switch to the dedicated GPU   
+  $(basename $0) --help         # Show this message
+
+Switches between the integrated and dedicated graphics cards of a dual-GPU
+MacBook Pro for the next reboot. Must be run as root.
+
+Arguments:
+  -i, --integrated
+  -d, --dedicated
+  -s, --status
+  -h, --help
+
+Tested hardware:
+  MacBook Pro 5,2  (Early 2009, Non-Retina)
+  MacBook Pro 5,3  (Mid   2009, Non-Retina)
+  MacBook Pro 8,2  (Late  2011, Non-Retina)
+  MacBook Pro 9,1  (Mid   2012, Non-Retina)
+  MacBook Pro 10,1 (Mid   2012, Retina)
+  MacBook Pro 11,3 (Late  2013, Retina)
+  MacBook Pro 11,5 (Mid   2015, Retina)
+EOF
+}
+
+switch_gpu(){
+  if ! [ -d /sys/firmware/efi ]; then
+    printf "Fatal: $(basename $0) has to be run in EFI mode.\n" 1>&2
+    exit 1
+  fi
+  
+  if ! mount | grep -q $sysfs_efi_vars; then
+    if ! mount -t efivarfs none $sysfs_efi_vars; then
+      printf "Fatal: Couldn't mount '${sysfs_efi_vars}'.\n" 1>&2
+      exit 1
+    fi
+  fi
+  chattr -i "${sysfs_efi_vars}/${efi_gpu}" 2> /dev/null
+  printf "\x07\x00\x00\x00\x${1}\x00\x00\x00" > "${sysfs_efi_vars}/${efi_gpu}" 
+}
+
+if [[ $EUID -ne 0 ]]; then
+  echo "please run as root"
+  exit 1
+fi
+
+if [ $# -ne 1 ]; then
+  usage 1>&2
+  exit 1
+fi
+
+case "$1" in
+  -i|--integrated)
+    switch_gpu 1
+    echo 'GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT module_blacklist=nvidia,nvidia_drm,nvidia_modeset,nvidia_uvm"' > /etc/default/grub.d/99-gpu-switch.cfg
+    update-grub >/dev/null 2>&1
+    echo "Enabled integrated GPU on next reboot"
+  ;;
+  -d|--dedicated)
+    switch_gpu 0
+    echo 'GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT module_blacklist=nouveau nvidia-drm.modeset=1"' > /etc/default/grub.d/99-gpu-switch.cfg
+    update-grub >/dev/null 2>&1
+    echo "Enabled dedicated GPU on next reboot"
+  ;;
+  -s|--status)
+    echo "== Active OpenGL Renderer =="
+        sudo -u "${SUDO_USER:-$USER}" DISPLAY=:0 glxinfo 2>/dev/null | grep "OpenGL renderer" || echo "Could not query X11 display"
+
+    echo "== GMux power status == "
+        outb 0x7d0 0x50
+        inb --code 0x7c2
+        power_status=$?
+        if [ $power_status -eq 0 ]; then
+            echo "Off"
+        elif [ $power_status -eq 3 ]; then
+            echo "On"
+        fi
+  ;;
+  -h|--help)
+    usage 
+  ;;
+  *)
+    usage 1>&2
+    exit 1
+  ;;
+esac

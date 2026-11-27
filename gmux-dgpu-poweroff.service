@@ -1,0 +1,11 @@
+[Unit]
+Description=Power off discrete GPU when NVIDIA module is not loaded
+After=multi-user.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'if ! lsmod | grep -q "^nvidia "; then outb 0x7C2 1; outb 0x7D4 0x50; outb 0x7C2 0; outb 0x7D4 0x50; fi'
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
